@@ -1,47 +1,69 @@
 #!/usr/bin/env python3
-"""The cat clearly did not knock over that mug.
+"""Copy entry.png located beside this script to the output path.
 
-Writes the square picture to /output/entry.png (or a path given as argv[1]).
-The picture: a chubby orange tabby sitting primly upright beside a freshly
-toppled red coffee mug, coffee spilled across the table, a trail of wet
-coffee paw prints leading from the spill to its neatly placed paws, and a
-wide-eyed stare of total innocence aimed straight at the viewer.
+Usage:
+    python3 main.py [output_path]
+
+If output_path is omitted, /output/entry.png is used.
+The source image is validated before copying: it must carry the
+PNG magic bytes and be no larger than 1 MiB.
 """
 
-import os
-import shutil
 import sys
+from pathlib import Path
 
-MAX_BYTES = 1024 * 1024
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-JPEG_MAGIC = b"\xff\xd8\xff"
-SOURCE_NAME = "entry.png"
-DEFAULT_OUTPUT = "/output/entry.png"
+MAX_SIZE = 1024 * 1024  # 1 MiB
+EXPECTED_WIDTH = 1024
+EXPECTED_HEIGHT = 1024
+DEFAULT_OUTPUT = Path("/output/entry.png")
 
 
-def validate_image(path):
-    """Gate check: non-empty PNG/JPEG within the 1 MiB cap."""
-    size = os.path.getsize(path)
-    assert 0 < size <= MAX_BYTES, f"image {size} bytes outside 1..{MAX_BYTES}"
-    with open(path, "rb") as handle:
-        header = handle.read(len(PNG_MAGIC))
-    assert header.startswith((PNG_MAGIC, JPEG_MAGIC)), "image is not PNG or JPEG"
-    return size
+def main(argv: list[str]) -> int:
+    source = Path(__file__).resolve().parent / "entry.png"
+    destination = Path(argv[1]) if len(argv) > 1 else DEFAULT_OUTPUT
 
+    try:
+        data = source.read_bytes()
+    except OSError as exc:
+        print(f"error: cannot read {source}: {exc}", file=sys.stderr)
+        return 1
 
-def deliver(path):
-    directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
-    source = os.path.join(os.path.dirname(os.path.abspath(__file__)), SOURCE_NAME)
-    expected = validate_image(source)
-    shutil.copyfile(source, path)
-    assert validate_image(path) == expected, "copied image size differs from source"
+    if len(data) > MAX_SIZE:
+        print(
+            f"error: {source} is {len(data)} bytes, exceeding the 1 MiB limit",
+            file=sys.stderr,
+        )
+        return 1
 
+    if not data.startswith(PNG_MAGIC):
+        print(f"error: {source} does not start with PNG magic bytes", file=sys.stderr)
+        return 1
 
-def run():
-    deliver(sys.argv[1] if len(sys.argv) > 1 else DEFAULT_OUTPUT)
+    # IHDR width and height are big-endian uint32 values at bytes 16-24.
+    if len(data) < 24:
+        print(f"error: {source} is too short to contain an IHDR header", file=sys.stderr)
+        return 1
+
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    if width != EXPECTED_WIDTH or height != EXPECTED_HEIGHT:
+        print(
+            f"error: {source} is {width}x{height}, "
+            f"expected {EXPECTED_WIDTH}x{EXPECTED_HEIGHT}",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+    except OSError as exc:
+        print(f"error: cannot write {destination}: {exc}", file=sys.stderr)
+        return 1
+
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(run())
+    raise SystemExit(main(sys.argv))
